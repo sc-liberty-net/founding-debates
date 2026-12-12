@@ -788,7 +788,8 @@
       body.appendChild(bioBlock(P, true));
       body.appendChild(worksBlock(pid, P, 60));
       var dl = h("dl");
-      if (P.portrait) dl.appendChild(dd("Portrait", [P.portrait.artist ? P.portrait.artist + ". " : "", P.portrait.work_date ? P.portrait.work_date + ". " : "", h("a", { href: P.portrait.url, text: "Wikimedia Commons" }), ". Public domain."]));
+      if (P.portrait && P.portrait.ill) dl.appendChild(dd("Portrait", ["Illustration after " + (P.portrait.artist ? P.portrait.artist + "’s portrait" : "a portrait by an unrecorded artist") + (P.portrait.work_date ? ", " + P.portrait.work_date : "") + ". ", h("a", { href: P.portrait.url, text: "See the original" }), " (public domain)."]));
+      else if (P.portrait) dl.appendChild(dd("Portrait", [P.portrait.artist ? P.portrait.artist + ". " : "", P.portrait.work_date ? P.portrait.work_date + ". " : "", h("a", { href: P.portrait.url, text: "Wikimedia Commons" }), ". Public domain."]));
       if (p.bl) dl.appendChild(dd("Born", p.bl + (P.birthplace ? ", " + P.birthplace : "")));
       if (p.dl) dl.appendChild(dd("Died", p.dl));
       if (P.appearances && P.appearances.length) dl.appendChild(dd("Signed", P.appearances.join("; ")));
