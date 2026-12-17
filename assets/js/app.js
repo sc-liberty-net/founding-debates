@@ -201,7 +201,7 @@
 
   function statusChip(st) {
     var s = STATUS[st] || STATUS.digital_transcription;
-    return h("span", { class: "chip" + (isOcr(st) ? " ocr" : ""), title: s[1] }, s[0]);
+    return h("span", { class: "chip" + (isOcr(st) ? " ocr" : ""), tabindex: "0", "data-tip": s[1], "aria-label": s[0] + ". " + s[1] }, s[0]);
   }
   function years(p) { return (p.by || "?") + " - " + (p.dy || "?"); }
   function monogram(name) {
@@ -222,6 +222,9 @@
   var CORE = null;
   var state = { route: null, docRendered: null, glossFrom: null, lastDocRoute: "declaration", focusPerson: null, highlight: null };
   var viewEl, glossEl, scrimEl;
+  // wayfinding, motion, tooltips and previews (see the "modern" section near the end)
+  var ui = { sections: null, secIdx: -1, raf: 0 };
+  var REDUCE = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
 
   function parseRoute() {
     var raw = (location.hash || "").slice(1);
@@ -235,6 +238,9 @@
   function go(route) { location.hash = "#" + route; }
 
   function onRoute() {
+    uiAfterRoute(routeView() === false);
+  }
+  function routeView() {
     var r = parseRoute();
     var prev = state.route;
     state.route = r;
@@ -261,10 +267,17 @@
     else if (r.view === "library") renderLibrary();
     else if (r.view === "person" && CORE.people[r.arg]) renderPerson(r.arg);
     else if (r.view === "work" && r.arg) renderWork(r.arg);
-    else renderHome();
+    else { renderHome(); return r.view === "home"; }
   }
   function setTitle(t) { document.title = t ? t + " | Founders' Debate" : "Founders' Debate"; }
   function newView() {
+    var ob = document.querySelector(".home-banner");
+    if (ob) {
+      var tl = ob.querySelector(".tools");
+      if (tl) document.querySelector(".masthead-inner").appendChild(tl); // back to the bar on every other page
+      ob.parentNode.removeChild(ob);
+    }
+    document.documentElement.classList.remove("on-home", "past-banner");
     clear(viewEl);
     viewEl.classList.remove("enter");
     void viewEl.offsetWidth;
@@ -273,20 +286,40 @@
   }
 
   // ---------------------------------------------------------------- home
+  // The banner's credit: painter, title and year only, linked to the Commons record that shows where the painting
+  // hangs and that it is public domain (2026-12-16).
+  function bannerCredit(im) {
+    var label = String(im.caption || "").split(", U.S. Capitol")[0];
+    return h("figcaption", { class: "meta banner-credit" },
+      im.commons ? h("a", { href: im.commons, "data-tip": "Where It Hangs & Its Public-Domain Record" }, label) : label);
+  }
   function renderHome() {
     setTitle("");
     var v = newView();
     var img = CORE.images;
+    // The painting is the top of the home page, above the masthead: the site's title and headline sit in the
+    // empty wall at its upper left, the text-size and theme buttons at its top right, the artist's credit at its
+    // bottom left; the menu bar, lede and buttons follow below it (2026-12-16).
+    var frame = h("div", { class: "hero-frame" },
+      img.trumbull ? h("img", { src: img.trumbull.file, alt: "John Trumbull's painting of the committee presenting the draft Declaration to Congress", width: img.trumbull.width, height: img.trumbull.height, decoding: "async" }) : null,
+      h("div", { class: "banner-title" },
+        h("h1", null, "Founders\u2019 ", h("em", { text: "Debate" })),
+        h("p", { class: "banner-tag" }, "Read the Founding Documents with the ", h("em", { text: "Arguments" }), " behind ", h("span", { class: "banner-stroke", text: "Every Line" }))));
+    var banner = h("section", { class: "home-banner", "aria-label": "Founders' Debate" },
+      h("figure", { class: "hero-figure" }, frame, img.trumbull ? bannerCredit(img.trumbull) : null),
+      h("div", { class: "banner-tools" }));
+    var tools = document.querySelector(".masthead .tools");
+    if (tools) banner.querySelector(".banner-tools").appendChild(tools);
+    var mast = document.querySelector(".masthead");
+    mast.parentNode.insertBefore(banner, mast);
+    document.documentElement.classList.add("on-home");
+    if (ui.heroIo) ui.heroIo.observe(frame);
     var hero = h("section", { class: "home-hero" },
       h("div", null,
-        h("h1", { class: "h-doc" }, "Read the Founding Documents With the ", h("em", { text: "Arguments" }), " Behind Every Line"),
         h("p", { class: "lede", text: "Open any marked clause to see what delegates, pamphleteers and newspaper essayists said about it in 1787 and 1788. Tap a signer's name to read their own letters and writings." }),
         h("div", { class: "home-cta" },
           h("a", { class: "btn", href: "#constitution" }, icon("scroll"), "Read the Constitution"),
-          h("a", { class: "btn ghost", href: "#declaration" }, "Read the Declaration"))),
-      img.trumbull ? h("figure", { class: "hero-figure" },
-        h("img", { src: img.trumbull.file, alt: "John Trumbull's painting of the committee presenting the draft Declaration to Congress", width: img.trumbull.width, height: img.trumbull.height, decoding: "async" }),
-        h("figcaption", { class: "meta", text: img.trumbull.caption })) : null);
+          h("a", { class: "btn ghost", href: "#declaration" }, "Read the Declaration"))));
     var plates = h("div", { class: "plates" },
       plate("declaration", img.declaration, "In Congress, July 4, 1776. Fifty-six delegates signed the engrossed copy, most on August 2."),
       plate("constitution", img.constitution, "Signed September 17, 1787, by thirty-nine delegates; ratified 1788. Shown with all twenty-seven amendments."));
@@ -309,7 +342,7 @@
       h("div", { class: "strip-head" }, h("h2", { class: "h-sec", text: "Where the Argument Was Sharpest" }),
         h("a", { class: "link-btn", href: "#debates" }, "Every Debated Clause", icon("arrow-right"))),
       argued);
-    append(v, [hero, plates, strip, debates]);
+    append(v, [hero, journey(), plates, numbers(), strip, debates]);
   }
   function plate(docId, im, blurb) {
     var d = CORE.docs[docId];
@@ -341,6 +374,12 @@
       d.debatedCount ? h("div", { class: "legend" },
         h("span", null, h("b", { class: "sample-d", text: "Passages ruled in the margin" }), " open the record of the argument over them."),
         d.signerCount ? h("span", null, h("b", { class: "sample-p", text: "Dotted names" }), " open a signer's life and writings.") : null) : null);
+    if (d.debatedCount && !store_get("hint")) {
+      var hint = h("div", { class: "hint", role: "note" },
+        h("p", { text: "New here? Point at any name or link to preview it before you open it. The highlighted entry in the contents shows where you are reading." }),
+        h("button", { class: "btn ghost", type: "button", onclick: function () { store_set("hint", "1"); hint.classList.add("gone"); setTimeout(function () { if (hint.parentNode) hint.parentNode.removeChild(hint); }, 300); } }, "Got It"));
+      head.appendChild(hint);
+    }
     docEl.appendChild(head);
 
     var tocItems = [];
@@ -362,9 +401,14 @@
         if (el) { docEl.appendChild(el); if (p.toc) tocItems.push([p.toc, el, p.tocSub]); }
       });
     });
+    ui.sections = [];
+    ui.secIdx = -1;
     tocItems.forEach(function (t) {
+      var sec = { label: t[0], el: t[1], link: null, sub: !!t[2] };
+      ui.sections.push(sec);
       if (t[3]) { toc.appendChild(h("span", { class: "label", text: t[0] })); return; }
-      toc.appendChild(h("a", { class: t[2] ? "sub" : null, href: "#" + docId, onclick: function (e) { e.preventDefault(); t[1].scrollIntoView({ behavior: "smooth", block: "start" }); } }, t[0]));
+      sec.link = h("a", { class: t[2] ? "sub" : null, href: "#" + docId, onclick: function (e) { e.preventDefault(); ui.pin = sec; t[1].scrollIntoView({ behavior: REDUCE.matches ? "auto" : "smooth", block: "start" }); } }, t[0]);
+      toc.appendChild(sec.link);
     });
     if (!tocItems.length) toc.appendChild(h("span", { class: "label", text: d.short || d.title }));
     glossEl = h("aside", { class: "gloss", id: "gloss", hidden: true, "aria-label": "Commentary", tabindex: "-1" });
@@ -393,10 +437,11 @@
     if (p.label) el.appendChild(h("span", { class: "cite", "aria-hidden": "true", text: p.label }));
     el.appendChild(h("span", { class: "ptext", text: p.t }));
     if (sup) sup.forEach(function (s) {
-      el.appendChild(h("span", { class: "changed" }, h("span", { class: "chip", title: s.note, text: s.short })));
+      el.appendChild(h("span", { class: "changed" }, h("span", { class: "chip", tabindex: "0", "data-tip": s.note, "aria-label": s.short + ". " + s.note, text: s.short,
+        onclick: function (e) { e.stopPropagation(); showTip(e.currentTarget); }, onkeydown: function (e) { e.stopPropagation(); } })));
     });
     if (deb) {
-      el.appendChild(h("span", { class: "count", "aria-hidden": "true" }, String(deb.n)));
+      el.appendChild(h("span", { class: "count", "aria-hidden": "true", "data-tip": deb.n + (deb.n === 1 ? " source argues" : " sources argue") + " over this passage. Click to open them." }, String(deb.n)));
       el.setAttribute("role", "button");
       el.setAttribute("tabindex", "0");
       el.setAttribute("aria-label", (p.label ? p.label + ". " : "") + deb.topic + ". Open " + deb.n + " sources.");
@@ -423,7 +468,7 @@
       g.names.forEach(function (n) {
         var li = h("li");
         if (n.pid && CORE.people[n.pid]) {
-          li.appendChild(h("button", { class: "name-btn", type: "button", "data-person": n.pid, onclick: function () { go(state.docRendered + "~" + n.pid); } },
+          li.appendChild(h("button", { class: "name-btn", type: "button", "data-person": n.pid, "data-preview": "person~" + n.pid, onclick: function () { go(state.docRendered + "~" + n.pid); } },
             h("span", { class: "as-signed", text: n.t }),
             n.t !== CORE.people[n.pid].n ? h("small", { text: CORE.people[n.pid].n }) : null));
         } else li.appendChild(h("span", { text: n.t }));
@@ -642,7 +687,7 @@
   function renderEntry(e, anchor) {
     var by = [];
     if (e.sp && CORE.people[e.sp]) {
-      by.push(h("button", { class: "speaker-btn", type: "button", onclick: function () { go("person~" + e.sp); } }, CORE.people[e.sp].n));
+      by.push(h("button", { class: "speaker-btn", type: "button", "data-preview": "person~" + e.sp, onclick: function () { go("person~" + e.sp); } }, CORE.people[e.sp].n));
     } else if (e.by) by.push(e.by);
     if (e.dl) by.push((by.length ? ", " : "") + e.dl);
     var foot = h("div", { class: "entry-foot" },
@@ -664,7 +709,7 @@
     inner.appendChild(body);
     need("people." + pid).then(function (P) {
       clear(body);
-      body.appendChild(bioBlock(P, true));
+      body.appendChild(autolink(bioBlock(P, true), pid));
       body.appendChild(worksBlock(pid, P, 8));
       body.appendChild(h("p", { class: "more-btn" }, h("a", { class: "btn ghost", href: "#person~" + pid }, "Open " + p.n + "'s Page", icon("arrow-right"))));
     }).catch(function (e) { clear(body).appendChild(errorBox(e)); });
@@ -752,7 +797,7 @@
       if (q) items = items.filter(function (w) { return ((w.t || "") + " " + (w.rc || "") + " " + (w.dl || "") + " " + (w.d || "")).toLowerCase().indexOf(q) >= 0; });
       var ul = h("ul", { class: "work-list" });
       items.slice(0, shown).forEach(function (w) {
-        ul.appendChild(h("li", null, h("button", { class: "work-row", type: "button", onclick: function () {
+        ul.appendChild(h("li", null, h("button", { class: "work-row", type: "button", "data-preview": w.speaker ? null : "work~" + w.id, onclick: function () {
           state.highlight = w.speaker ? { work: w.id, person: pid, from: location.hash } : null;
           go("work~" + w.id);
         } },
@@ -785,7 +830,7 @@
     v.appendChild(wrap);
     need("people." + pid).then(function (P) {
       clear(body);
-      body.appendChild(bioBlock(P, true));
+      body.appendChild(autolink(bioBlock(P, true), pid));
       body.appendChild(worksBlock(pid, P, 60));
       var dl = h("dl");
       if (P.portrait && P.portrait.ill) dl.appendChild(dd("Portrait", ["Illustration after " + (P.portrait.artist ? P.portrait.artist + "’s portrait" : "a portrait by an unrecorded artist") + (P.portrait.work_date ? ", " + P.portrait.work_date : "") + ". ", h("a", { href: P.portrait.url, text: "See the original" }), " (public domain)."]));
@@ -816,6 +861,7 @@
     v.appendChild(h("div", { class: "reader" }, main, aside));
     loadWork(wid).then(function (w) {
       setTitle(w.title);
+      if (state.route && state.route.view === "work" && state.route.arg === wid) setCrumbs(state.route, { title: w.title, author: w.pseudonym ? null : (w.authors || []).filter(function (a) { return CORE.people[a]; })[0], library: /^i1\./.test(wid) });
       clear(body);
       var byline = h("div", { class: "byline" });
       if (w.authors && w.authors.length) w.authors.forEach(function (a, i) {
@@ -847,7 +893,7 @@
         }
         text.appendChild(el);
       });
-      body.appendChild(text);
+      body.appendChild(autolink(text, (w.authors || [])[0], true));
       if (w.prev || w.next) body.appendChild(h("nav", { class: "series-nav", "aria-label": "Series" },
         w.prev ? h("a", { class: "link-btn", href: "#work~" + w.prev[0] }, icon("arrow-left"), w.prev[1]) : h("span"),
         w.next ? h("a", { class: "link-btn", href: "#work~" + w.next[0] }, w.next[1], icon("arrow-right")) : null));
@@ -858,7 +904,7 @@
       dl.appendChild(dd("Source", [h("a", { href: w.source_url, text: hostOf(w.source_url) }), w.scan_url ? [" · ", h("a", { href: w.scan_url, text: "Page Scan" })] : null]));
       if (w.date_type) dl.appendChild(dd("Date", (w.date_label || "Undated") + " (" + w.date_type + ")"));
       if (w.attribution_note) dl.appendChild(dd("Authorship", w.attribution_note));
-      if (w.note) dl.appendChild(dd("Context", w.note));
+      if (w.note) dl.appendChild(autolink(dd("Context", w.note)));
       if (w.editorial_source_note) dl.appendChild(dd("Editors' Source Note", w.editorial_source_note));
       append(aside, [dl, h("div", { class: "status-box" + (isOcr(w.text_status) ? "" : " ok") }, h("strong", { text: s[0] + ". " }), s[1],
         w.layout_note ? " " + w.layout_note : "")]);
@@ -939,7 +985,7 @@
         h("h2", { class: "lib-title", text: b.title }),
         h("p", { class: "lib-meta" }, h("span", { text: b.by + ". " + b.years + "." }), statusChip(b.st),
           many ? h("span", { class: "meta", text: b.parts.length + " Parts" }) : null),
-        h("p", { class: "lib-blurb", text: b.blurb }));
+        autolink(h("p", { class: "lib-blurb", text: b.blurb })));
       var actions = h("div", { class: "lib-actions" },
         h("a", { class: "btn ghost", href: "#work~" + b.parts[0][0] }, many ? "Read From the Beginning" : "Read in Full", icon("arrow-right")));
       if (many) {
@@ -972,7 +1018,7 @@
     var grid = h("div", { class: "sources" });
     S.sections.forEach(function (sec) {
       var s = h("section", null, h("h2", { text: sec.title }));
-      (sec.paras || []).forEach(function (t) { s.appendChild(h("p", { text: t })); });
+      (sec.paras || []).forEach(function (t) { s.appendChild(autolink(h("p", { text: t }))); });
       if (sec.items) {
         var ul = h("ul");
         sec.items.forEach(function (it) { ul.appendChild(h("li", null, it.url ? h("a", { href: it.url, text: it.title }) : h("span", { text: it.title }), it.detail ? ". " + it.detail : "")); });
@@ -1003,6 +1049,522 @@
       "This text could not be loaded. Check your connection and reload the page.";
     if (window.console) console.warn("[founders-debate]", e && e.message);
     return h("div", { class: "error-box", role: "alert" }, h("strong", { text: "Couldn't open this. " }), msg);
+  }
+
+  // ---------------------------------------------------------------- modern: wayfinding, motion, tooltips, previews, cross-links
+  // Nothing here hides content for good: revealed items start faded only when below the fold, and an observer,
+  // a timeout and the reduced-motion and print rules all bring them back. Motion uses `translate`, never
+  // `transform` on an ancestor of the phone sheet (M15), and never touches .view, .doc or .gloss.
+
+  // ----- the six stops of the site, for the route tracker and the "Next Stop" card
+  var STOPS = [
+    ["declaration", "The Declaration", "#declaration", "The 1776 text and the fifty-six men who signed it."],
+    ["constitution", "The Constitution", "#constitution", "The 1787 text, the Bill of Rights and every later amendment."],
+    ["debates", "The Debates", "#debates", "Every passage argued over in the Convention and the ratification fight."],
+    ["signers", "The Signers", "#signers", "The delegates behind both documents, with their letters and papers."],
+    ["library", "The Library", "#library", "The books and pamphlets the founders read before they wrote."],
+    ["sources", "The Sources", "#sources", "Where every text, quotation and portrait came from."]];
+  function stopOf(r) {
+    if (/^(declaration|constitution|debates|signers|library|sources)$/.test(r.view)) return r.view;
+    if (r.view === "person") return "signers";
+    if (r.view === "work" && /^i1\./.test(r.arg)) return "library";
+    return null;
+  }
+  function visited() {
+    var v = [];
+    try { v = JSON.parse(store_get("visited") || "[]"); } catch (e) { v = []; }
+    if (!Array.isArray(v)) v = [];
+    return v.filter(function (k) { return STOPS.some(function (s) { return s[0] === k; }); });
+  }
+  function markVisited(r) {
+    var k = stopOf(r);
+    if (!k) return;
+    var v = visited();
+    if (v.indexOf(k) < 0) { v.push(k); store_set("visited", JSON.stringify(v)); }
+  }
+  function journey() {
+    var v = visited();
+    var next = null;
+    STOPS.forEach(function (s) { if (!next && v.indexOf(s[0]) < 0) next = s[0]; });
+    var route = h("ol", { class: "route" });
+    STOPS.forEach(function (s, i) {
+      var done = v.indexOf(s[0]) >= 0;
+      route.appendChild(h("li", { class: "stop" + (done ? " done" : "") + (s[0] === next ? " next" : "") },
+        h("a", { href: s[2], "data-tip": s[3] },
+          h("span", { class: "dot", "aria-hidden": "true" }, h("span", { text: String(i + 1) })),
+          h("span", { class: "stop-t", text: s[1] }),
+          h("span", { class: "stop-s", text: done ? "Visited" : s[0] === next ? "Start Here" : "Not Yet" }))));
+    });
+    var run = 0;
+    while (run < STOPS.length && v.indexOf(STOPS[run][0]) >= 0) run++;
+    var frac = run > 1 ? (run - 1) / (STOPS.length - 1) : 0;
+    route.style.setProperty("--done", "0");
+    setTimeout(function () { route.style.setProperty("--done", String(frac)); }, 250);
+    return h("section", { class: "strip journey", "aria-label": "Your route through the site" },
+      h("div", { class: "strip-head" }, h("h2", { class: "h-sec", text: "Your Route Through the Founding" }),
+        h("span", { class: "meta", text: v.length + " of " + STOPS.length + " Visited" })),
+      route);
+  }
+  function nextStopCard(r) {
+    if (!viewEl || viewEl.querySelector(".next-stop") || r.view === "home") return;
+    var here = stopOf(r) || (DOC_VIEWS[r.view] ? "constitution" : null);
+    var v = visited();
+    var pick = null;
+    STOPS.forEach(function (s) { if (!pick && s[0] !== here && v.indexOf(s[0]) < 0) pick = s; });
+    if (!pick) {
+      var i = STOPS.findIndex(function (s) { return s[0] === here; });
+      pick = STOPS[(i + 1) % STOPS.length];
+    }
+    viewEl.appendChild(h("a", { class: "next-stop", href: pick[2] },
+      h("span", { class: "label", text: "Next Stop" }),
+      h("span", { class: "ns-t", text: pick[1] }),
+      h("span", { class: "ns-s", text: pick[3] }),
+      icon("arrow-right")));
+  }
+
+  // ----- the record in numbers (counts up as it scrolls into view)
+  function numbers() {
+    var grid = h("div", { class: "numbers-grid" });
+    (CORE.sources.stats || []).forEach(function (s) {
+      grid.appendChild(h("div", { class: "num" }, h("b", { class: "count-up", "data-to": s[0], text: s[0] }), h("span", { text: s[1] })));
+    });
+    return h("section", { class: "strip numbers" },
+      h("div", { class: "strip-head" }, h("h2", { class: "h-sec", text: "The Record in Numbers" }),
+        h("a", { class: "link-btn", href: "#sources" }, "How It Was Built", icon("arrow-right"))),
+      grid);
+  }
+  function countUp(el) {
+    var to = el.getAttribute("data-to") || el.textContent;
+    var n = parseInt(to.replace(/,/g, ""), 10);
+    if (!(n > 0) || REDUCE.matches || el.getAttribute("data-counted")) return;
+    el.setAttribute("data-counted", "1");
+    var t0 = null, dur = Math.min(1600, 500 + n / 8);
+    function step(t) {
+      if (!el.isConnected) return;
+      if (t0 === null) t0 = t;
+      var k = Math.min(1, (t - t0) / dur);
+      var eased = 1 - Math.pow(1 - k, 3);
+      el.textContent = k >= 1 ? to : Math.round(n * eased).toLocaleString("en-US");
+      if (k < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  // ----- breadcrumbs
+  var MINOR_WORDS = /^(a|an|the|and|but|or|nor|for|so|yet|as|at|by|in|of|on|to|up|via|per)$/;
+  function titleWords(s) { return String(s).split(" ").map(function (w, i) { return i && MINOR_WORDS.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1); }).join(" "); }
+  function setCrumbs(r, extra) {
+    if (!ui.crumbs) return;
+    var list = [];
+    if (r.view !== "home") list.push(["Home", "#"]);
+    if (DOC_VIEWS[r.view] && CORE.docs[r.view]) {
+      var d = CORE.docs[r.view];
+      list.push([titleWords(d.short || d.title), r.arg ? "#" + r.view : null, "doc"]);
+      if (r.arg && CORE.people[r.arg]) list.push([CORE.people[r.arg].n, null]);
+      else if (r.arg && CORE.anchorText[r.arg]) list.push([CORE.anchorText[r.arg].label || "Passage", null]);
+    } else if (r.view === "signers") {
+      list.push(["Signers & Delegates", null]);
+    } else if (r.view === "person" && CORE.people[r.arg]) {
+      list.push(["Signers & Delegates", "#signers"], [CORE.people[r.arg].n, null]);
+    } else if (r.view === "work") {
+      if (extra && extra.library) list.push(["Library", "#library"]);
+      else if (extra && extra.author) list.push([CORE.people[extra.author].n, "#person~" + extra.author]);
+      else list.push(["Debates", "#debates"]);
+      list.push([extra ? extra.title : "Reading", null]);
+    } else if (r.view === "debates") list.push(["Debates", null]);
+    else if (r.view === "library") list.push(["Library", null]);
+    else if (r.view === "sources") list.push(["Sources & Methods", null]);
+    var ol = clear(ui.crumbs.firstChild);
+    ui.crumbSec = null;
+    list.forEach(function (c, i) {
+      var last = i === list.length - 1 || (i === list.length - 2 && list[i + 1][2] === "sec");
+      var li = h("li", { class: c[2] === "sec" ? "crumb-sec" : null });
+      if (c[2] === "sec") { li.hidden = true; ui.crumbSec = li; }
+      else if (c[1] && !last) li.appendChild(h("a", { href: c[1], text: c[0] }));
+      else li.appendChild(h("span", { "aria-current": last ? "page" : null, text: c[0] }));
+      ol.appendChild(li);
+    });
+    ui.crumbs.hidden = list.length < 2;
+    ui.secIdx = -1;
+  }
+
+  // ----- scroll: progress bar, back to top, section tracker
+  function onScroll() {
+    if (ui.raf) return;
+    ui.raf = requestAnimationFrame(function () { ui.raf = 0; paintScroll(); });
+  }
+  function paintScroll() {
+    var y = window.scrollY || window.pageYOffset || 0;
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    var p = max > 0 ? Math.max(0, Math.min(1, y / max)) : 0;
+    ui.bar.style.setProperty("--p", p.toFixed(4));
+    ui.ring.style.setProperty("--p", p.toFixed(4));
+    ui.top.classList.toggle("show", y > window.innerHeight * 0.9);
+    document.body.classList.toggle("scrolled", y > 8);
+    var bn = document.querySelector(".home-banner");
+    document.documentElement.classList.toggle("past-banner", !bn || bn.getBoundingClientRect().bottom <= 1);
+    document.body.classList.toggle("gloss-open", !!(glossEl && glossEl.isConnected && !glossEl.hidden));
+    document.body.classList.toggle("has-float", ui.top.classList.contains("show") || !ui.chip.hidden);
+    spy();
+  }
+  function spy() {
+    var S = ui.sections;
+    var onDoc = state.route && DOC_VIEWS[state.route.view] && S && S.length;
+    if (!onDoc) { ui.chip.hidden = true; closeSecMenu(); return; }
+    var line = 64 + 110;
+    var lo = 0, hi = S.length - 1, idx = -1;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (S[mid].el.getBoundingClientRect().top <= line) { idx = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    var vh = window.innerHeight, de = document.documentElement;
+    if (window.scrollY + vh >= de.scrollHeight - 4) { for (var k = S.length - 1; k > idx; k--) if (S[k].el.getBoundingClientRect().top < vh - 80) { idx = k; break; } }
+    if (ui.pin) {
+      var pt = ui.pin.el.getBoundingClientRect().top, pi = S.indexOf(ui.pin);
+      if (pi >= 0 && pt > -40 && pt < vh * 0.6) idx = pi; else ui.pin = null;
+    }
+    ui.chip.hidden = idx < 0;
+    if (idx === ui.secIdx) return;
+    ui.secIdx = idx;
+    S.forEach(function (s, i) { if (s.link) s.link.classList.toggle("is-here", i === idx); });
+    var cur = S[idx];
+    if (cur && cur.link) {
+      var toc = cur.link.parentNode;
+      var lt = cur.link.offsetTop, tt = toc.scrollTop;
+      if (lt < tt + 40 || lt > tt + toc.clientHeight - 60) toc.scrollTop = Math.max(0, lt - toc.clientHeight / 3);
+    }
+    var label = cur ? sectionLabel(idx) : "";
+    clear(ui.chipText).appendChild(document.createTextNode(label));
+  }
+  function sectionLabel(i) {
+    var S = ui.sections, s = S[i];
+    if (!s) return "";
+    // a sub-entry (a section) is named with its article, e.g. "Article I, Section 8"
+    if (s.sub) {
+      for (var j = i - 1; j >= 0; j--) if (!S[j].sub) return S[j].link ? S[j].label + ", " + s.label : s.label;
+    }
+    return s.label;
+  }
+  function closeSecMenu(refocus) {
+    if (ui.menu && !ui.menu.hidden) {
+      var had = ui.menu.contains(document.activeElement);
+      ui.menu.hidden = true; ui.chip.setAttribute("aria-expanded", "false");
+      if (refocus === true || (had && refocus !== false)) ui.chip.focus();
+    }
+  }
+  function toggleSecMenu() {
+    if (!ui.menu.hidden) { closeSecMenu(); return; }
+    clear(ui.menu);
+    (ui.sections || []).forEach(function (s, i) {
+      if (!s.link) { ui.menu.appendChild(h("span", { class: "label", text: s.label })); return; }
+      ui.menu.appendChild(h("button", { type: "button", class: (s.sub ? "sub" : "") + (i === ui.secIdx ? " is-here" : ""),
+        onclick: function () { closeSecMenu(false); s.el.scrollIntoView({ behavior: REDUCE.matches ? "auto" : "smooth", block: "start" }); } }, s.label));
+    });
+    ui.menu.hidden = false;
+    ui.chip.setAttribute("aria-expanded", "true");
+    var here = ui.menu.querySelector(".is-here");
+    if (here) ui.menu.scrollTop = Math.max(0, here.offsetTop - 80);
+    (here || ui.menu.querySelector("button")).focus({ preventScroll: true });
+  }
+
+  // ----- scroll reveals
+  var RV_SEL = ".plate, .journey .stop, .numbers .num, .strip-head, .faces, .argued > a, .card, .dir-state > h2, .debate-index h2, .debate-row, " +
+    ".lib-item, .sources > section, .credits p, .writings, .work-list li, .next-stop, .series-nav, .aside dl > div, .status-box";
+  function scanReveal() {
+    if (!viewEl) return;
+    var vh = window.innerHeight;
+    var still = !ui.io || REDUCE.matches;
+    viewEl.querySelectorAll(RV_SEL).forEach(function (el) {
+      if (el.getAttribute("data-rv")) return;
+      el.setAttribute("data-rv", "1");
+      if (el.closest(".gloss, .doc")) return;
+      var r = el.getBoundingClientRect();
+      if (still || r.top < vh - 8) { el.querySelectorAll(".count-up").forEach(countUp); return; }
+      el.classList.add("rv");
+      ui.io.observe(el);
+    });
+  }
+  function revealNow(list) {
+    list.forEach(function (el, i) {
+      el.style.setProperty("--rv-d", Math.min(i, 8) * 70 + "ms");
+      el.classList.add("rv-in");
+      if (ui.io) ui.io.unobserve(el);
+      el.querySelectorAll(".count-up").forEach(function (c) { setTimeout(function () { countUp(c); }, 200 + Math.min(i, 8) * 70); });
+    });
+  }
+  function revealAll() { revealNow(Array.prototype.slice.call(document.querySelectorAll(".rv:not(.rv-in)"))); }
+
+  // ----- tooltips: one styled tip for [data-tip] and [title]; hover, keyboard focus, or a tap on a chip
+  function tipTarget(t) { return t && t.closest ? t.closest("[data-tip], [title]") : null; }
+  function showTip(el) {
+    if (!el || !el.isConnected) return;
+    var text = el.getAttribute("data-tip");
+    var title = el.getAttribute("title");
+    if (title) { if (!text) { text = title; el.setAttribute("data-tip", title); } el.removeAttribute("title"); }
+    if (!text) return;
+    ui.tipFor = el;
+    ui.tip.textContent = text;
+    ui.tip.hidden = false;
+    el.setAttribute("aria-describedby", "tip");
+    var r = el.getBoundingClientRect(), tw = ui.tip.offsetWidth, th = ui.tip.offsetHeight;
+    var x = Math.max(8, Math.min(window.innerWidth - tw - 8, r.left + r.width / 2 - tw / 2));
+    var above = r.top - th - 10 > 8;
+    var y = above ? r.top - th - 10 : r.bottom + 10;
+    ui.tip.style.left = Math.round(x) + "px";
+    ui.tip.style.top = Math.round(y) + "px";
+    ui.tip.classList.toggle("below", !above);
+    ui.tip.classList.remove("on");
+    void ui.tip.offsetWidth;
+    ui.tip.classList.add("on");
+  }
+  function hideTip() {
+    clearTimeout(ui.tipTimer);
+    if (ui.tipFor) { ui.tipFor.removeAttribute("aria-describedby"); ui.tipFor = null; }
+    if (ui.tip) { ui.tip.hidden = true; ui.tip.classList.remove("on"); }
+  }
+
+  // ----- link previews: people, passages, documents and writings, for mouse and pen only
+  var HOVER = window.matchMedia ? window.matchMedia("(hover: hover) and (pointer: fine)") : { matches: true };
+  function previewRoute(el) {
+    var r = el.getAttribute("data-preview");
+    if (!r && el.tagName === "A") { var hr = el.getAttribute("href") || ""; if (hr.charAt(0) === "#") r = hr.slice(1); }
+    if (!r || !CORE || !ROUTE_RE.test(r)) return null;
+    if (state.route && r === state.route.raw) return null;
+    var i = r.indexOf("~"), view = i < 0 ? r : r.slice(0, i), arg = i < 0 ? "" : r.slice(i + 1);
+    if (view === "person" && CORE.people[arg]) return { kind: "person", id: arg };
+    if (view === "work" && arg) return { kind: "work", id: arg };
+    if (DOC_VIEWS[view] && CORE.docs[view]) {
+      if (arg && CORE.people[arg]) return { kind: "person", id: arg };
+      if (arg && CORE.anchorText[arg]) return { kind: "passage", doc: view, id: arg };
+      if (!arg) return { kind: "doc", id: view };
+    }
+    return null;
+  }
+  function clip(s, n) { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + "…" : s; }
+  function previewBody(p) {
+    if (p.kind === "person") {
+      var P = CORE.people[p.id];
+      var life = [years(P), P.st].filter(Boolean).join(". ");
+      var c = P.c || {};
+      var facts = [];
+      if (c.w) facts.push(c.w.toLocaleString("en-US") + (c.w === 1 ? " Writing" : " Writings"));
+      if (c.s) facts.push("Spoke on " + c.s + (c.s === 1 ? " Day" : " Days"));
+      var snip = h("p", { class: "pv-snip" }, h("span", { class: "pv-wait", text: "Loading the sketch…" }));
+      need("people." + p.id).then(function (D) {
+        var b = D.bios && D.bios[0] && D.bios[0].paragraphs && D.bios[0].paragraphs[0];
+        clear(snip).appendChild(document.createTextNode(b ? clip(b, 230) : "No biographical sketch is included yet."));
+        placePreview();
+      }).catch(function () { clear(snip); });
+      return [h("div", { class: "pv-head" }, portrait(p.id),
+        h("div", null, h("span", { class: "label", text: "Person" }), h("strong", { class: "pv-t", text: P.n }), h("span", { class: "pv-m", text: life }))),
+        snip, facts.length ? h("p", { class: "pv-m", text: facts.join(". ") }) : null];
+    }
+    if (p.kind === "passage") {
+      var A = CORE.anchorText[p.id], D2 = CORE.debated[p.id];
+      var chips = h("div", { class: "pv-chips" });
+      if (D2 && D2.sides) Object.keys(D2.sides).forEach(function (s) { chips.appendChild(h("span", { class: "chip", text: (SIDE_SHORT[s] || s) + " " + D2.sides[s] })); });
+      return [h("span", { class: "label", text: (CORE.docs[p.doc].short || CORE.docs[p.doc].title) + (A.label ? ". " + A.label : "") }),
+        D2 ? h("strong", { class: "pv-t", text: D2.topic }) : null,
+        h("p", { class: "pv-quote", text: clip(A.t, 260) }),
+        D2 ? h("p", { class: "pv-m", text: D2.n + (D2.n === 1 ? " source argues" : " sources argue") + " over this passage." }) : null, chips];
+    }
+    if (p.kind === "doc") {
+      var d = CORE.docs[p.id];
+      var bits = [];
+      if (d.debatedCount) bits.push(d.debatedCount + " Debated Passages");
+      if (d.signerCount) bits.push(d.signerCount + " Signers");
+      return [h("span", { class: "label", text: "Founding Document" }), h("strong", { class: "pv-t", text: d.title }),
+        d.dateline ? h("p", { class: "pv-m", text: d.dateline }) : null, d.source_note ? h("p", { class: "pv-snip", text: clip(d.source_note, 200) }) : null,
+        bits.length ? h("p", { class: "pv-m", text: bits.join(". ") }) : null];
+    }
+    var box = h("div", null, h("span", { class: "label", text: "Writing" }), h("p", { class: "pv-snip" }, h("span", { class: "pv-wait", text: "Opening the text…" })));
+    loadWork(p.id).then(function (w) {
+      var by = (w.authors || []).filter(function (a) { return CORE.people[a]; }).map(function (a) { return CORE.people[a].n; }).join(" & ") || w.author_label || (w.pseudonym ? "“" + w.pseudonym + "”" : "");
+      var first = (w.paras || []).filter(function (x) { return x[0] === "p"; })[0];
+      var plain = first ? renderInline(first[1]).textContent : "";
+      clear(box);
+      append(box, [h("span", { class: "label", text: (STATUS[w.text_status] || STATUS.digital_transcription)[0] }), h("strong", { class: "pv-t", text: w.title }),
+        h("p", { class: "pv-m", text: [by, w.date_label].filter(Boolean).join(". ") }), plain ? h("p", { class: "pv-snip", text: clip(plain, 240) }) : null]);
+      placePreview();
+    }).catch(function () { clear(box).appendChild(h("p", { class: "pv-m", text: "This text could not be loaded." })); });
+    return [box];
+  }
+  function showPreview(el) {
+    var p = previewRoute(el);
+    if (!p || !el.isConnected) return;
+    hideTip();
+    ui.pvFor = el;
+    clear(ui.pv);
+    append(ui.pv, previewBody(p));
+    ui.pv.className = "pv pv-" + p.kind;
+    ui.pv.hidden = false;
+    placePreview();
+    void ui.pv.offsetWidth;
+    ui.pv.classList.add("on");
+  }
+  function placePreview() {
+    if (!ui.pvFor || ui.pv.hidden) return;
+    var r = ui.pvFor.getBoundingClientRect(), w = ui.pv.offsetWidth, ht = ui.pv.offsetHeight;
+    var x = Math.max(10, Math.min(window.innerWidth - w - 10, r.left));
+    var below = r.bottom + 12 + ht < window.innerHeight - 10 || r.top - 12 - ht < 10;
+    var y = below ? r.bottom + 12 : r.top - 12 - ht;
+    ui.pv.style.left = Math.round(x) + "px";
+    ui.pv.style.top = Math.round(Math.max(10, y)) + "px";
+  }
+  function hidePreview() {
+    clearTimeout(ui.pvTimer);
+    ui.pvFor = null; ui.pvWant = null;
+    if (ui.pv) { ui.pv.hidden = true; ui.pv.classList.remove("on"); }
+  }
+
+  // ----- cross-links: the first mention of each founding document, Federalist paper or person in a block of prose
+  var XREF = null;
+  function xrefTable() {
+    if (XREF) return XREF;
+    var names = Object.keys(CORE.people).map(function (pid) { return [CORE.people[pid].n, pid]; })
+      .filter(function (x) { return x[0] && x[0].split(" ").length > 1; })
+      .sort(function (a, b) { return b[0].length - a[0].length; });
+    var byName = dict({});
+    names.forEach(function (x) { if (!byName[x[0]]) byName[x[0]] = x[1]; });
+    var esc = function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); };
+    var docs = "Declaration of Independence|Articles of Confederation|Bill of Rights|(?:Federal |United States )?Constitution(?! of (?!the United States))|Federalist,? (?:No\\.|Number|Paper) ?\\d{1,2}\\b";
+    var all = "(" + docs + "|" + names.map(function (x) { return esc(x[0]); }).join("|") + ")(?![A-Za-z])";
+    XREF = { re: new RegExp("\\b" + all, "g"), strict: new RegExp("\\b(Declaration of Independence|Articles of Confederation|Constitution of the United States|(?:Federal|federal|new|proposed|United States) Constitution|Federalist,? (?:No\\.|Number|Paper) ?\\d{1,2}\\b|" + names.map(function (x) { return esc(x[0]); }).join("|") + ")(?![A-Za-z])", "g"), byName: byName };
+    return XREF;
+  }
+  function xrefRoute(m, self) {
+    if (/^Declaration of Independence$/.test(m)) return "declaration";
+    if (/^Articles of Confederation$/.test(m)) return CORE.docs.articles ? "articles" : null;
+    if (/^Bill of Rights$/.test(m) || /Constitution( of the United States)?$/.test(m)) return "constitution";
+    var f = /^Federalist,? (?:No\.|Number|Paper) ?(\d{1,2})$/.exec(m);
+    if (f) { var n = parseInt(f[1], 10); return n >= 1 && n <= 85 ? "work~federalist." + ("00" + n).slice(-3) : null; }
+    var pid = XREF.byName[m];
+    return pid && pid !== self ? "person~" + pid : null;
+  }
+  function autolink(root, self, strict) {
+    if (!root || !CORE) return root;
+    var X = xrefTable(), seen = dict({});
+    var RE = strict ? X.strict : X.re;
+    // A6: never link to the page or document the reader is already on
+    if (state.route) { seen[state.route.raw] = 1; if (DOC_VIEWS[state.route.view]) seen[state.route.view] = 1; }
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var nodes = [], n;
+    while ((n = walker.nextNode())) if (n.nodeValue.length > 8 && !(n.parentNode.closest && n.parentNode.closest("a, button, h1, h2, h3, .source-line"))) nodes.push(n);
+    nodes.forEach(function (node) {
+      var s = node.nodeValue, last = 0, m, frag = null;
+      RE.lastIndex = 0;
+      while ((m = RE.exec(s))) {
+        var route = xrefRoute(m[1], self);
+        if (!route || seen[route]) continue;
+        seen[route] = 1;
+        frag = frag || document.createDocumentFragment();
+        frag.appendChild(document.createTextNode(s.slice(last, m.index)));
+        frag.appendChild(h("a", { class: "xref", href: "#" + route, text: m[1] }));
+        last = m.index + m[1].length;
+      }
+      if (frag) { frag.appendChild(document.createTextNode(s.slice(last))); node.parentNode.replaceChild(frag, node); }
+    });
+    return root;
+  }
+
+  // ----- the fixed parts, made once
+  function initModern() {
+    var mast = document.querySelector(".masthead");
+    ui.bar = h("div", { class: "read-progress", "aria-hidden": "true" }, h("span"));
+    if (mast) mast.appendChild(ui.bar);
+    ui.crumbs = h("nav", { class: "crumbs", "aria-label": "Breadcrumb", hidden: true }, h("ol"));
+    document.getElementById("main").insertBefore(ui.crumbs, viewEl);
+    // back to top, with a ring that fills as the page is read
+    var svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("class", "ring"); svg.setAttribute("viewBox", "0 0 44 44"); svg.setAttribute("aria-hidden", "true");
+    var track = document.createElementNS(SVGNS, "circle"), fill = document.createElementNS(SVGNS, "circle");
+    [track, fill].forEach(function (c) { c.setAttribute("cx", "22"); c.setAttribute("cy", "22"); c.setAttribute("r", "20"); c.setAttribute("pathLength", "100"); svg.appendChild(c); });
+    track.setAttribute("class", "ring-track"); fill.setAttribute("class", "ring-fill");
+    ui.ring = fill;
+    ui.top = h("button", { class: "to-top", type: "button", "aria-label": "Back to the top", "data-tip": "Back to the Top",
+      onclick: function () { window.scrollTo({ top: 0, behavior: REDUCE.matches ? "auto" : "smooth" }); } }, svg, icon("caret-down"));
+    // the section chip and its jump list (documents, below 1081px)
+    ui.chipText = h("span", { class: "sec-chip-t" });
+    ui.chip = h("button", { class: "sec-chip", type: "button", hidden: true, "aria-expanded": "false", "aria-controls": "sec-menu", onclick: toggleSecMenu },
+      h("span", { class: "label", text: "Reading" }), ui.chipText, icon("caret-down"));
+    ui.menu = h("div", { class: "sec-menu", id: "sec-menu", hidden: true, role: "group", "aria-label": "Jump to a section" });
+    ui.tip = h("div", { class: "tip", id: "tip", role: "tooltip", hidden: true });
+    ui.pv = h("div", { class: "pv", hidden: true, "aria-hidden": "true" });
+    append(document.body, [ui.top, ui.chip, ui.menu, ui.tip, ui.pv]);
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", function () { onScroll(); hideTip(); hidePreview(); }, { passive: true });
+    window.addEventListener("scroll", function () { if (ui.tipFor) hideTip(); if (ui.pvFor) hidePreview(); }, { passive: true });
+    if ("IntersectionObserver" in window) {
+      ui.io = new IntersectionObserver(function (entries) {
+        revealNow(entries.filter(function (e) { return e.isIntersecting; }).map(function (e) { return e.target; }));
+      }, { rootMargin: "0px 0px -2% 0px", threshold: 0.08 });
+    }
+    if ("MutationObserver" in window) {
+      new MutationObserver(function () { if (!ui.scanQ) ui.scanQ = requestAnimationFrame(function () { ui.scanQ = 0; scanReveal(); }); })
+        .observe(viewEl, { childList: true, subtree: true });
+    }
+    window.addEventListener("beforeprint", revealAll);
+    if ("IntersectionObserver" in window) {
+      ui.heroIo = new IntersectionObserver(function (es) { es.forEach(function (e) { e.target.classList.toggle("paused", !e.isIntersecting); }); });
+    }
+    if (REDUCE.addEventListener) REDUCE.addEventListener("change", revealAll);
+
+    document.addEventListener("pointerover", function (e) {
+      var touch = e.pointerType === "touch";
+      var t = tipTarget(e.target);
+      if (t && t !== ui.tipFor && !touch && !(e.relatedTarget && t.contains(e.relatedTarget))) {
+        clearTimeout(ui.tipTimer);
+        ui.tipTimer = setTimeout(function () { showTip(t); }, 280);
+      }
+      if (touch || !HOVER.matches) return;
+      var a = e.target.closest && e.target.closest("a[href^='#'], [data-preview]");
+      if (!a || a === ui.pvWant || a.closest(".masthead, .crumbs, .toc, .pv, .dir-tools, .journey, .sec-menu")) return;
+      if (!previewRoute(a)) return;
+      ui.pvWant = a;
+      clearTimeout(ui.pvTimer);
+      ui.pvTimer = setTimeout(function () { if (ui.pvWant === a) showPreview(a); }, 380);
+    });
+    document.addEventListener("pointerout", function (e) {
+      if (e.pointerType === "touch") return;
+      var to = e.relatedTarget;
+      if (ui.tipFor && !(to && ui.tipFor.contains(to))) hideTip();
+      else if (!ui.tipFor) clearTimeout(ui.tipTimer);
+      if (ui.pvWant && !(to && ui.pvWant.contains(to))) hidePreview();
+    });
+    document.addEventListener("pointerdown", function (e) {
+      hidePreview();
+      if (e.pointerType !== "touch") { hideTip(); return; }
+      var t = tipTarget(e.target);
+      if (t && t.classList.contains("chip")) { showTip(t); clearTimeout(ui.tipTimer); ui.tipTimer = setTimeout(hideTip, 2600); } else hideTip();
+    }, true);
+    document.addEventListener("focusin", function (e) {
+      var t = tipTarget(e.target);
+      if (t === e.target && t.matches(":focus-visible")) showTip(t);
+    });
+    document.addEventListener("focusout", hideTip);
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { hideTip(); hidePreview(); closeSecMenu(true); }
+    });
+    document.addEventListener("click", function (e) {
+      if (!ui.menu.hidden && !ui.menu.contains(e.target) && !ui.chip.contains(e.target)) closeSecMenu();
+    }, true);
+  }
+  function uiAfterRoute(fellBack) {
+    var r = fellBack ? { raw: "", view: "home", arg: "" } : state.route;
+    if (!r || !ui.bar) return;
+    hideTip(); hidePreview(); closeSecMenu();
+    if (!DOC_VIEWS[r.view]) ui.sections = null;
+    markVisited(r);
+    setCrumbs(r);
+    var nav = document.querySelector(".nav"), cur = nav && nav.querySelector("[aria-current=\"page\"]");
+    if (nav && cur && nav.scrollWidth > nav.clientWidth) {
+      var l = cur.offsetLeft - nav.offsetLeft;
+      if (l < nav.scrollLeft || l + cur.offsetWidth > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, l - 16);
+    }
+    nextStopCard(r);
+    scanReveal();
+    paintScroll();
   }
 
   function applyTheme(t) {
@@ -1054,6 +1616,7 @@
     document.addEventListener("pointerover", inkPick);
     document.addEventListener("focusin", inkPick);
     window.addEventListener("hashchange", function () { state.cameInternal = true; onRoute(); });
+    initModern();
     need("core").then(function (c) {
       ["people", "docs", "debated", "superseded", "anchorText", "chunks", "images"].forEach(function (k) { c[k] = dict(c[k]); });
       CORE = c;
