@@ -90,7 +90,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-to
 /* Scrollbars in the parchment palette. scrollbar-color is inherited, so this reaches every scrolling
    panel (commentary, contents, portrait strip); the ::-webkit rules cover older Chromium and Safari. */
 html { scrollbar-color: var(--scroll-thumb) var(--scroll-track); }
-.gloss, .toc, .clause-quote, .faces, .tabs { scrollbar-width: thin; }
+.gloss, .toc, .clause-quote, .tabs { scrollbar-width: thin; }
 .gloss, .clause-quote, .toc { scrollbar-color: var(--scroll-thumb) transparent; }
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-track { background: var(--scroll-track); }
@@ -242,17 +242,30 @@ h1, h2, h3 { font-family: var(--display); font-weight: 400; line-height: 1.12; t
   transition: transform .25s var(--ease), border-color .2s;
 }
 .plate:hover { border-color: var(--wax-line); color: inherit; }
-.plate img { width: 132px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 2px; filter: sepia(0.2); }
+.plate img { width: 132px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 2px; }
 .plate h2 { font-size: var(--step-2); }
 .plate p { margin: 8px 0 12px; color: var(--ink-soft); font-size: var(--step--1); line-height: 1.5; }
 .plate .facts { display: flex; gap: 6px; flex-wrap: wrap; }
 .strip { margin-top: 64px; }
 .strip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.faces { display: grid; grid-auto-flow: column; grid-auto-columns: 112px; gap: 14px; overflow-x: auto; padding: 18px 2px 12px; scroll-snap-type: x mandatory; scrollbar-width: thin; }
-.face { scroll-snap-align: start; text-decoration: none; display: grid; gap: 8px; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
-.face .portrait { width: 112px; height: 136px; }
-.face span { font-family: var(--ui); font-size: var(--step--2); line-height: 1.3; color: var(--ink-soft); }
-.face:hover span { color: var(--wax); }
+/* The signers' gallery: 12 columns; large portraits take 3, the rest 2. Names sit on a navy band in the portraits' own ink. */
+.gallery .dir-tools { margin: 18px 0 20px; }
+.faces { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 8px; }
+.face { position: relative; grid-column: span 2; display: block; text-decoration: none; }
+.face.big { grid-column: span 3; }
+.face[hidden] { display: none; }
+.face .portrait { width: 100%; aspect-ratio: 4 / 5; }
+.face .portrait img { filter: none; }
+.face > span { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 10px; background: #12284b; color: #f3ead6; font-family: var(--display); font-size: 1rem; line-height: 1.2; transition: background-color .2s; }
+.face.big > span { font-size: var(--step-1); padding: 9px 12px; }
+.face:hover > span { background: #8a2f1f; }
+@media (max-width: 1000px) { .face { grid-column: span 3; } }
+@media (max-width: 700px) {
+  .faces { gap: 5px; }
+  .face { grid-column: span 4; }
+  .face.big { grid-column: span 6; }
+  .face:not(.big) > span { font-size: 0.78rem; padding: 5px 6px; }
+}
 .argued { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 32px; margin-top: 20px; border-top: 1px solid var(--rule); }
 .argued a { display: grid; gap: 4px; padding: 16px 0; border-bottom: 1px solid var(--rule-soft); text-decoration: none; }
 .argued a:hover .t { color: var(--wax); }
@@ -721,10 +734,11 @@ body.has-float .toast { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
 /* hover depth */
 .plate { transition: transform .35s var(--ease), border-color .2s, box-shadow .35s var(--ease); }
 .plate:hover { transform: translateY(-4px); box-shadow: 0 22px 40px -26px rgba(30, 15, 5, 0.55), var(--shadow); }
-.plate img { transition: transform .6s var(--ease), filter .4s; }
-.plate:hover img { transform: scale(1.04) rotate(-0.6deg); filter: sepia(0.06); }
-.face .portrait, .card .portrait { transition: transform .35s var(--ease), box-shadow .35s var(--ease); }
-.face:hover .portrait, .face:focus-visible .portrait { transform: translateY(-4px); box-shadow: 0 16px 26px -18px rgba(30, 15, 5, 0.6); }
+.plate img { transition: transform .6s var(--ease); }
+.plate:hover img { transform: scale(1.04) rotate(-0.6deg); }
+.card .portrait { transition: transform .35s var(--ease), box-shadow .35s var(--ease); }
+.face .portrait img { transition: transform .5s var(--ease); }
+.face:hover .portrait img { transform: scale(1.03); }
 .card:hover .portrait { box-shadow: 0 16px 28px -20px rgba(30, 15, 5, 0.6); }
 .argued .t { transition: color .2s, translate .3s var(--ease); }
 .argued a:hover .t { translate: 4px 0; }
@@ -799,6 +813,7 @@ body.has-float .toast { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
 .pv .label { display: block; margin-bottom: 4px; }
 .pv-t { display: block; font-family: var(--display); font-weight: 400; font-size: var(--step-1); line-height: 1.2; }
 .pv-m { margin: 6px 0 0; color: var(--ink-soft); font-size: var(--step--2); }
+.pv-signed { display: block; margin-top: 5px; color: var(--wax); font-size: var(--step--2); font-weight: 600; }
 .pv-snip { margin: 10px 0 0; color: var(--ink-soft); }
 .pv-quote { margin: 10px 0 0; padding-left: 10px; border-left: 2px solid var(--wax-line); font-family: var(--text); font-size: var(--step-0); line-height: 1.5; color: var(--ink); }
 .pv-head { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: center; }

@@ -323,15 +323,7 @@
     var plates = h("div", { class: "plates" },
       plate("declaration", img.declaration, "In Congress, July 4, 1776. Fifty-six delegates signed the engrossed copy, most on August 2."),
       plate("constitution", img.constitution, "Signed September 17, 1787, by thirty-nine delegates; ratified 1788. Shown with all twenty-seven amendments."));
-    var faces = h("div", { class: "faces", role: "list" });
-    CORE.order.declaration.forEach(function (pid) {
-      var p = CORE.people[pid];
-      faces.appendChild(h("a", { class: "face", role: "listitem", href: "#person~" + pid }, portrait(pid), h("span", { text: p.n })));
-    });
-    var strip = h("section", { class: "strip" },
-      h("div", { class: "strip-head" }, h("h2", { class: "h-sec", text: "The Signers of the Declaration" }),
-        h("a", { class: "link-btn", href: "#signers" }, "All Signers & Delegates", icon("arrow-right"))),
-      faces);
+    var strip = signerGallery();
     var argued = h("div", { class: "argued" });
     CORE.topDebates.forEach(function (d) {
       argued.appendChild(h("a", { href: "#" + d.doc + "~" + d.anchor },
@@ -343,6 +335,51 @@
         h("a", { class: "link-btn", href: "#debates" }, "Every Debated Clause", icon("arrow-right"))),
       argued);
     append(v, [hero, journey(), plates, numbers(), strip, debates]);
+  }
+  // Which of the two documents a person signed, in order: [], ["declaration"], ["constitution"] or both.
+  function signedDocs(pid) {
+    return ["declaration", "constitution"].filter(function (d) { return CORE.order[d].indexOf(pid) >= 0; });
+  }
+  // Every signer of either document, once each: eight large, the rest smaller, with buttons for one document
+  // or both. Large portraits come in fours so their row is always full; a button that
+  // leaves an odd number of them shows the extras at the small size.
+  var GALLERY_LEAD = ["george-washington", "benjamin-franklin", "thomas-jefferson", "john-adams", "james-madison", "alexander-hamilton", "john-hancock", "roger-sherman"];
+  function signerGallery() {
+    var O = CORE.order;
+    var rest = O.declaration.concat(O.constitution).filter(function (p, i, all) { return all.indexOf(p) === i && GALLERY_LEAD.indexOf(p) < 0; });
+    var lead = GALLERY_LEAD.filter(function (p) { return signedDocs(p).length; });
+    var cards = lead.concat(rest).map(function (pid) {
+      return { docs: signedDocs(pid), lead: lead.indexOf(pid) >= 0, el: h("a", { class: "face", href: "#person~" + pid }, portrait(pid), h("span", { text: CORE.people[pid].n })) };
+    });
+    var SHOW = {
+      all: function () { return true; },
+      declaration: function (c) { return c.docs.indexOf("declaration") >= 0; },
+      constitution: function (c) { return c.docs.indexOf("constitution") >= 0; },
+      both: function (c) { return c.docs.length === 2; }
+    };
+    var bar = h("div", { class: "dir-tools", role: "group", "aria-label": "Show" });
+    var buttons = [["all", "All %n Signers"], ["declaration", "Declaration, %n"], ["constitution", "Constitution, %n"], ["both", "Signed Both, %n"]].map(function (m) {
+      var btn = h("button", { class: "filter", type: "button", onclick: function () { show(m[0]); } }, m[1].replace("%n", cards.filter(SHOW[m[0]]).length));
+      bar.appendChild(btn);
+      return { key: m[0], el: btn };
+    });
+    function show(key) {
+      var shown = cards.filter(SHOW[key]);
+      var leads = shown.filter(function (c) { return c.lead; });
+      var big = leads.slice(0, leads.length - leads.length % 4);
+      cards.forEach(function (c) {
+        c.el.hidden = shown.indexOf(c) < 0;
+        c.el.classList.toggle("big", big.indexOf(c) >= 0);
+      });
+      buttons.forEach(function (b) { b.el.setAttribute("aria-pressed", b.key === key ? "true" : "false"); });
+    }
+    show("all");
+    var grid = h("div", { class: "faces" });
+    cards.forEach(function (c) { grid.appendChild(c.el); });
+    return h("section", { class: "strip gallery" },
+      h("div", { class: "strip-head" }, h("h2", { class: "h-sec", text: "The Signers" }),
+        h("a", { class: "link-btn", href: "#signers" }, "All Signers & Delegates", icon("arrow-right"))),
+      bar, grid);
   }
   function plate(docId, im, blurb) {
     var d = CORE.docs[docId];
@@ -1268,7 +1305,7 @@
   }
 
   // ----- scroll reveals
-  var RV_SEL = ".plate, .journey .stop, .numbers .num, .strip-head, .faces, .argued > a, .card, .dir-state > h2, .debate-index h2, .debate-row, " +
+  var RV_SEL = ".plate, .journey .stop, .numbers .num, .strip-head, .face, .argued > a, .card, .dir-state > h2, .debate-index h2, .debate-row, " +
     ".lib-item, .sources > section, .credits p, .writings, .work-list li, .next-stop, .series-nav, .aside dl > div, .status-box";
   function scanReveal() {
     if (!viewEl) return;
@@ -1346,6 +1383,7 @@
       var P = CORE.people[p.id];
       var life = [years(P), P.st].filter(Boolean).join(". ");
       var c = P.c || {};
+      var signed = signedDocs(p.id).map(function (d) { return d === "declaration" ? "Declaration" : "Constitution"; });
       var facts = [];
       if (c.w) facts.push(c.w.toLocaleString("en-US") + (c.w === 1 ? " Writing" : " Writings"));
       if (c.s) facts.push("Spoke on " + c.s + (c.s === 1 ? " Day" : " Days"));
@@ -1356,7 +1394,8 @@
         placePreview();
       }).catch(function () { clear(snip); });
       return [h("div", { class: "pv-head" }, portrait(p.id),
-        h("div", null, h("span", { class: "label", text: "Person" }), h("strong", { class: "pv-t", text: P.n }), h("span", { class: "pv-m", text: life }))),
+        h("div", null, h("span", { class: "label", text: "Person" }), h("strong", { class: "pv-t", text: P.n }), h("span", { class: "pv-m", text: life }),
+          signed.length ? h("span", { class: "pv-signed", text: "Signed the " + signed.join(" & the ") }) : null)),
         snip, facts.length ? h("p", { class: "pv-m", text: facts.join(". ") }) : null];
     }
     if (p.kind === "passage") {
