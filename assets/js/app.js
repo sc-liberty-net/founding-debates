@@ -870,7 +870,7 @@
       body.appendChild(autolink(bioBlock(P, true), pid));
       body.appendChild(worksBlock(pid, P, 60));
       var dl = h("dl");
-      if (P.portrait && P.portrait.ill) dl.appendChild(dd("Portrait", [P.portrait.label ? P.portrait.label + " " : "Illustration after " + (P.portrait.artist ? P.portrait.artist + "’s portrait" : "a portrait by an unrecorded artist") + (P.portrait.work_date ? ", " + P.portrait.work_date : "") + ". ", h("a", { href: P.portrait.url, text: "See the original" }), " (" + (P.portrait.rights || "public domain") + ")."]));
+      if (P.portrait && P.portrait.ill) dl.appendChild(dd("Portrait", [P.portrait.label ? P.portrait.label + " " : "Illustration after " + (P.portrait.artist ? P.portrait.artist + "’s portrait" : "a portrait by an unrecorded artist") + (P.portrait.work_date ? ", " + P.portrait.work_date : "") + ". ", h("a", { href: P.portrait.url, text: P.portrait.link || "See the original" }), " (" + (P.portrait.rights || "public domain") + ")."]));
       else if (P.portrait) dl.appendChild(dd("Portrait", [P.portrait.artist ? P.portrait.artist + ". " : "", P.portrait.work_date ? P.portrait.work_date + ". " : "", h("a", { href: P.portrait.url, text: "Wikimedia Commons" }), ". Public domain."]));
       if (p.bl) dl.appendChild(dd("Born", p.bl + (P.birthplace ? ", " + P.birthplace : "")));
       if (p.dl) dl.appendChild(dd("Died", p.dl));
@@ -1070,7 +1070,7 @@
     more.appendChild(ml);
     v.appendChild(more);
     var cred = h("div", { class: "credits" });
-    CORE.portraitCredits.forEach(function (c) { cred.appendChild(h("p", null, h("strong", { text: c.n + ": " }), c.credit + " ", h("a", { href: c.url, text: "Commons" }))); });
+    CORE.portraitCredits.forEach(function (c) { cred.appendChild(h("p", null, h("strong", { text: c.n + ": " }), c.credit + " ", h("a", { href: c.url, text: c.src || "Commons" }))); });
     v.appendChild(h("section", { class: "strip" }, h("h2", { class: "h-sec", text: "Portrait Credits" }), cred));
   }
 
